@@ -5,6 +5,7 @@ from typing import Any, Awaitable, Callable, List, Mapping, cast
 
 import pytest
 
+from callosum.abc import RawHeaderBody
 from callosum.lower.zeromq import ZeroMQAddress, ZeroMQRPCTransport
 from callosum.ordering import (
     AbstractAsyncScheduler,
@@ -12,7 +13,7 @@ from callosum.ordering import (
     KeySerializedAsyncScheduler,
 )
 from callosum.rpc.channel import Peer
-from callosum.rpc.exceptions import RPCUserError
+from callosum.rpc.exceptions import RPCInternalError, RPCUserError
 from callosum.rpc.message import (
     ErrorMetadata,
     NullMetadata,
@@ -452,3 +453,44 @@ async def test_req_idmap_emptied_after_overlapping_calls() -> None:
     client_task = asyncio.create_task(request())
     await asyncio.gather(server_task, client_task)
     assert server._req_idmap == {}
+
+
+@pytest.mark.asyncio
+async def test_unknown_method_returns_error_and_keeps_serving() -> None:
+    done = asyncio.Event()
+
+    async def func(request: RPCMessage) -> int:
+        return cast(Mapping[str, int], request.body)["idx"]
+
+    async def requester(client: Peer) -> None:
+        with pytest.raises(RPCInternalError) as exc_info:
+            await client.invoke("no_such_method", {"idx": 0}, invoke_timeout=5)
+        assert exc_info.value.args[0] == "KeyError"
+        assert await client.invoke("func", {"idx": 1}, invoke_timeout=5) == 1
+
+    server_task = asyncio.create_task(
+        dummy_server(ExitOrderedAsyncScheduler(), func, done)
+    )
+    client_task = asyncio.create_task(dummy_client(requester, done))
+    await asyncio.gather(server_task, client_task)
+
+
+@pytest.mark.asyncio
+async def test_undecodable_message_keeps_serving() -> None:
+    done = asyncio.Event()
+
+    async def func(request: RPCMessage) -> int:
+        return cast(Mapping[str, int], request.body)["idx"]
+
+    async def requester(client: Peer) -> None:
+        assert client._connection is not None
+        await client._connection.send_message(
+            RawHeaderBody(b"not a header", b"not a body", None)
+        )
+        assert await client.invoke("func", {"idx": 1}, invoke_timeout=5) == 1
+
+    server_task = asyncio.create_task(
+        dummy_server(ExitOrderedAsyncScheduler(), func, done)
+    )
+    client_task = asyncio.create_task(dummy_client(requester, done))
+    await asyncio.gather(server_task, client_task)
