@@ -157,61 +157,11 @@ class Peer(AbstractChannel):
                     # TODO: flow-control in transports or peer queues?
                     if raw_msg is None:
                         return
-                    request = RPCMessage.decode(raw_msg, self._deserializer)
-                    client_request_id = request.request_id
-                    server_request_id: Optional[RequestId]
-                    if request.msgtype == RPCMessageTypes.FUNCTION:
-                        server_seq_id = self._next_server_seq_id()
-                        server_request_id = (
-                            client_request_id[0],
-                            client_request_id[1],
-                            server_seq_id,
-                        )
-                        self._req_idmap[(request.peer_id, client_request_id)] = (
-                            server_request_id
-                        )
-                        func_handler = self._lookup_func(request.method)
-                        task = asyncio.create_task(
-                            self._func_task(
-                                server_request_id,
-                                request,
-                                func_handler,
-                            )
-                        )
-                        func_tasks.add(task)
-                        task.add_done_callback(func_tasks.discard)
-                        # Bind the key eagerly via partial: the callback runs
-                        # after the loop has rebound `request` and
-                        # `client_request_id` to a newer message, so a plain
-                        # closure would pop the newest entry instead of its own,
-                        # leaking this entry forever and breaking CANCEL for the
-                        # newest request.
-                        task.add_done_callback(
-                            functools.partial(
-                                self._discard_req_idmap_entry,
-                                (request.peer_id, client_request_id),
-                            )
-                        )
-                        await asyncio.sleep(0)
-                    elif request.msgtype == RPCMessageTypes.CANCEL:
-                        server_request_id = self._req_idmap.pop(
-                            (request.peer_id, client_request_id),
-                            None,
-                        )
-                        if server_request_id is None:
-                            continue
-                        await self._func_scheduler.cancel(server_request_id)
-                    elif request.msgtype in (
-                        RPCMessageTypes.RESULT,
-                        RPCMessageTypes.FAILURE,
-                        RPCMessageTypes.CANCELLED,
-                        RPCMessageTypes.ERROR,
-                    ):
-                        self._invocation_resolver.resolve(
-                            client_request_id,
-                            request,
-                        )
-                        await asyncio.sleep(0)
+                    try:
+                        await self._handle_message(raw_msg, func_tasks)
+                    except Exception:
+                        # One bad message must not stop the receive loop.
+                        log.exception("error while handling an incoming message")
         except asyncio.CancelledError:
             pending_tasks = []
             if func_tasks:
@@ -223,6 +173,64 @@ class Peer(AbstractChannel):
             await asyncio.sleep(0)
         except Exception:
             log.exception("unexpected error")
+
+    async def _handle_message(
+        self,
+        raw_msg: Any,
+        func_tasks: Set[asyncio.Task],
+    ) -> None:
+        request = RPCMessage.decode(raw_msg, self._deserializer)
+        client_request_id = request.request_id
+        server_request_id: Optional[RequestId]
+        if request.msgtype == RPCMessageTypes.FUNCTION:
+            try:
+                func_handler = self._lookup_func(request.method)
+            except KeyError:
+                await self._outgoing_queue.put(RPCMessage.error(request))
+                return
+            server_seq_id = self._next_server_seq_id()
+            server_request_id = (
+                client_request_id[0],
+                client_request_id[1],
+                server_seq_id,
+            )
+            self._req_idmap[(request.peer_id, client_request_id)] = server_request_id
+            task = asyncio.create_task(
+                self._func_task(
+                    server_request_id,
+                    request,
+                    func_handler,
+                )
+            )
+            func_tasks.add(task)
+            task.add_done_callback(func_tasks.discard)
+            # Bind the key eagerly so the callback pops this request's own entry.
+            task.add_done_callback(
+                functools.partial(
+                    self._discard_req_idmap_entry,
+                    (request.peer_id, client_request_id),
+                )
+            )
+            await asyncio.sleep(0)
+        elif request.msgtype == RPCMessageTypes.CANCEL:
+            server_request_id = self._req_idmap.pop(
+                (request.peer_id, client_request_id),
+                None,
+            )
+            if server_request_id is None:
+                return
+            await self._func_scheduler.cancel(server_request_id)
+        elif request.msgtype in (
+            RPCMessageTypes.RESULT,
+            RPCMessageTypes.FAILURE,
+            RPCMessageTypes.CANCELLED,
+            RPCMessageTypes.ERROR,
+        ):
+            self._invocation_resolver.resolve(
+                client_request_id,
+                request,
+            )
+            await asyncio.sleep(0)
 
     async def _send_loop(self) -> None:
         """
