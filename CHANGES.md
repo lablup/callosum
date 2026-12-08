@@ -15,6 +15,16 @@
 
 <!-- towncrier release notes start -->
 
+## 1.0.4 (2026-12-08)
+
+### Features
+* lower.zeromq: Add support for external `zmq.asyncio.Context` injection via `transport_opts["zctx"]` to allow sharing a single context across multiple Peer instances ([#43](https://github.com/lablup/callosum/issues/43))
+
+### Fixes
+* Fix the RPC server-side `_req_idmap` growing unboundedly: the per-request done-callback captured the receive-loop variables by reference, popping the newest request's entry instead of its own whenever RPCs overlapped — which also silently disabled CANCEL handling for the newest request. ([#49](https://github.com/lablup/callosum/issues/49))
+* Respond with an error to a call to an unregistered method, and keep the RPC receive loop running when handling one incoming message fails. ([#68](https://github.com/lablup/callosum/issues/68))
+
+
 ## 1.0.3 (2024-03-04)
 
 ### Fixes
