@@ -49,10 +49,6 @@ Changelog = "https://github.com/lablup/callosum/blob/main/CHANGES.md"
 Download = "https://pypi.org/project/callosum"
 
 [project.optional-dependencies]
-docs = [
-    "sphinx>=4.3,<10.0",
-    "sphinx-autodoc-typehints",
-]
 thrift = [
     "thriftpy2>=0.4.20",
 ]
