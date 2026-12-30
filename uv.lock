@@ -181,7 +181,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "attrs", specifier = ">=21.3.0" },
-    { name = "msgpack", specifier = ">=1.1.2" },
+    { name = "msgpack", specifier = ">=1.2.3" },
     { name = "python-dateutil", specifier = ">=2.8.2" },
     { name = "python-snappy", marker = "extra == 'snappy'", specifier = ">=0.6.1" },
     { name = "pyzmq", marker = "extra == 'zeromq'", specifier = ">=25.1.1" },
