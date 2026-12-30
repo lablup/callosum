@@ -15,6 +15,12 @@
 
 <!-- towncrier release notes start -->
 
+## 1.0.5 (2026-12-30)
+
+### Fixes
+* Require msgpack 1.2.3 or later, which fixes a memory leak when an incoming message has a map key that is neither a string nor bytes (CVE-2026-114613). ([#73](https://github.com/lablup/callosum/issues/73))
+
+
 ## 1.0.4 (2026-12-08)
 
 ### Features
